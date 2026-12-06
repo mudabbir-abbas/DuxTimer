@@ -3,14 +3,15 @@ import qs.Common
 import qs.Services
 import qs.Widgets
 import qs.Modules.Plugins
+import "TimerUtils.js" as T
 
 PluginComponent {
     id: root
 
-    layerNamespacePlugin: "quick-timer"
-    popoutWidth: 320
-    popoutHeight: Math.min(620, 280 + Math.ceil(root.instances.length / 3) * 44
-                           + (root.mode === "stopwatch" && root.laps && root.laps.length > 0 ? 80 : 0))
+    layerNamespacePlugin: "duxTimer"
+    popoutWidth: 340
+    popoutHeight: Math.min(640, 280 + Math.ceil(root.instances.length / 2) * 44
+                           + (root.mode === "stopwatch" && root.laps && root.laps.length > 0 ? 120 : 0))
 
     property string mode: "timer"
     property string phase: "idle"
@@ -27,7 +28,6 @@ PluginComponent {
     property double nowMs: Date.now()
     property string lastRaw: ""
 
-    // The pill only exists while a timer, alarm, or stopwatch is active (running, paused or ringing).
     visible: phase !== "idle"
 
     readonly property double remMs: phase === "running" ? Math.max(0, endAt - nowMs)
@@ -36,50 +36,27 @@ PluginComponent {
                                   ? ((phase === "running" ? Math.max(0, nowMs - startAt) : 0) + accumulatedMs)
                                   : 0
     readonly property real progress: totalMs > 0 ? Math.min(1, remMs / totalMs) : 0
-    readonly property string pillText: phase === "ringing" ? "Done"
-                                     : mode === "alarm" ? (alarmTime !== "" ? alarmTime : fmt(remMs))
-                                     : mode === "stopwatch" ? fmtElapsed(stopwatchMs, false)
-                                     : fmt(remMs)
-    readonly property int activeCount: instances.filter(x => x.phase !== "idle").length
+    readonly property string pillText: {
+        if (phase === "ringing") return mode === "alarm" ? "Alarm" : "Done"
+        if (mode === "stopwatch") return T.formatElapsed(stopwatchMs, false)
+        if (mode === "alarm") return alarmTime !== "" ? alarmTime : T.formatCountdown(remMs)
+        return T.formatCountdown(remMs)
+    }
+    readonly property int activeCount: instances.filter(x => T.isActive(x)).length
     readonly property color pillColor: phase === "ringing" ? Theme.error
                                      : phase === "paused" ? Theme.surfaceVariantText
                                      : Theme.primary
-    readonly property string pillIcon: phase === "ringing" ? "alarm_on"
-                                     : phase === "paused" ? "pause"
-                                     : mode === "alarm" ? "alarm" : "timer"
-
-    function fmt(ms) {
-        const total = Math.ceil(ms / 1000)
-        const h = Math.floor(total / 3600)
-        const m = Math.floor((total % 3600) / 60)
-        const s = total % 60
-        const p = n => (n < 10 ? "0" : "") + n
-        return h > 0 ? h + ":" + p(m) + ":" + p(s) : p(m) + ":" + p(s)
+    readonly property string pillIcon: {
+        if (phase === "ringing") return "alarm_on"
+        if (phase === "paused") return "pause"
+        if (mode === "alarm") return "alarm"
+        if (mode === "stopwatch") return "timer"
+        return "timer"
     }
 
-    function fmtElapsed(ms, showTenths) {
-        const safeMs = Math.max(0, ms)
-        const totalSec = Math.floor(safeMs / 1000)
-        const h = Math.floor(totalSec / 3600)
-        const m = Math.floor((totalSec % 3600) / 60)
-        const s = totalSec % 60
-        const p = n => (n < 10 ? "0" : "") + n
-        const base = h > 0 ? h + ":" + p(m) + ":" + p(s) : p(m) + ":" + p(s)
-        if (showTenths) {
-            const tenths = Math.floor((safeMs % 1000) / 100)
-            return base + "." + tenths
-        }
-        return base
-    }
-
-    function send(action, seconds, label, targetId) {
-        PluginService.setGlobalVar("duxTimer", "cmd", JSON.stringify({
-            id: Date.now() + "-" + Math.random(),
-            action: action,
-            seconds: seconds || 0,
-            label: label || "",
-            instanceId: targetId || instanceId
-        }))
+    function send(action, opts) {
+        const payload = Object.assign({ action: action, instanceId: root.instanceId }, opts || {})
+        PluginService.setGlobalVar("duxTimer", "cmd", JSON.stringify(T.makeCommand(action, payload)))
     }
 
     function selectInstance(id) {
@@ -89,22 +66,18 @@ PluginComponent {
         instanceId = item.id
         mode = item.mode || "timer"
         phase = item.phase || "idle"
-        endAt = item.endAt || 0
-        remainingMs = item.remainingMs || 0
-        totalMs = item.totalMs || 0
+        endAt = Number(item.endAt) || 0
+        remainingMs = Number(item.remainingMs) || 0
+        totalMs = Number(item.totalMs) || 0
         timerLabel = item.label || ""
         alarmTime = item.alarmTime || ""
-        startAt = item.startAt || 0
-        accumulatedMs = item.accumulatedMs || 0
+        startAt = Number(item.startAt) || 0
+        accumulatedMs = Number(item.accumulatedMs) || 0
         laps = Array.isArray(item.laps) ? item.laps : []
     }
 
     function instanceTabText(item) {
-        const typeName = item.mode === "alarm" ? "Alarm" : item.mode === "stopwatch" ? "Stopwatch" : "Timer"
-        if (item.label)
-            return typeName + " · " + item.label
-        const sameType = instances.filter(x => x.mode === item.mode)
-        return sameType.length > 1 ? typeName + " " + (sameType.indexOf(item) + 1) : typeName
+        return T.instanceLabel(item)
     }
 
     function sync() {
@@ -113,19 +86,13 @@ PluginComponent {
         if (raw === lastRaw)
             return
         lastRaw = raw
-        try {
-            const t = JSON.parse(raw)
-            instances = Array.isArray(t.instances) ? t.instances : (t.phase && t.phase !== "idle" ? [t] : [])
-            const active = instances.find(x => x.id === (t.selectedId || t.id)) || instances[instances.length - 1]
-            if (active)
-                selectInstance(active.id)
-            else {
-                instanceId = ""
-                mode = "timer"; phase = "idle"; endAt = 0; remainingMs = 0
-                totalMs = 0; timerLabel = ""; alarmTime = ""; startAt = 0
-                accumulatedMs = 0; laps = []
-            }
-        } catch (e) {
+        const snap = T.normalizeSnapshot(raw, nowMs)
+        instances = snap.instances
+        const selected = instances.find(x => x.id === (snap.selectedId || instanceId)) || instances[instances.length - 1] || null
+        if (selected) {
+            selectInstance(selected.id)
+        } else {
+            instanceId = ""
             mode = "timer"
             phase = "idle"
             endAt = 0
@@ -194,14 +161,9 @@ PluginComponent {
             TapHandler {
                 acceptedButtons: Qt.RightButton
                 onTapped: {
-                    if (root.mode === "timer" || root.mode === "stopwatch") {
-                        if (root.phase === "running")
-                            root.send("pause")
-                        else if (root.phase === "paused")
-                            root.send("resume")
-                    } else if (root.mode === "alarm") {
-                        root.send("cancel")
-                    }
+                    // Safe no-guess toggle only for timer/stopwatch when a single instance is selected.
+                    if ((root.mode === "timer" || root.mode === "stopwatch") && (root.phase === "running" || root.phase === "paused"))
+                        root.send("toggle")
                 }
             }
 
@@ -227,14 +189,8 @@ PluginComponent {
             TapHandler {
                 acceptedButtons: Qt.RightButton
                 onTapped: {
-                    if (root.mode === "timer" || root.mode === "stopwatch") {
-                        if (root.phase === "running")
-                            root.send("pause")
-                        else if (root.phase === "paused")
-                            root.send("resume")
-                    } else if (root.mode === "alarm") {
-                        root.send("cancel")
-                    }
+                    if ((root.mode === "timer" || root.mode === "stopwatch") && (root.phase === "running" || root.phase === "paused"))
+                        root.send("toggle")
                 }
             }
 
@@ -257,11 +213,11 @@ PluginComponent {
         PopoutComponent {
             id: pop
 
-            headerText: root.mode === "alarm" ? "Alarm" : (root.mode === "stopwatch" ? "Stopwatch" : "Timer")
+            headerText: T.modeName(root.mode)
             detailsText: root.timerLabel !== "" ? root.timerLabel
                        : root.mode === "alarm" && root.alarmTime !== "" ? "Scheduled for " + root.alarmTime
                        : root.mode === "stopwatch" ? (root.phase === "paused" ? "Paused" : "Running")
-                       : root.phase === "idle" ? "Start a countdown or stopwatch" : ""
+                       : root.phase === "idle" ? "Start a timer, alarm, or stopwatch" : ""
             showCloseButton: true
 
             Column {
@@ -275,7 +231,7 @@ PluginComponent {
                     Repeater {
                         model: root.instances
                         delegate: StyledRect {
-                            width: Math.floor((parent.width - Theme.spacingXS * 2) / 3)
+                            width: Math.floor((parent.width - Theme.spacingXS) / 2)
                             height: 38
                             radius: Theme.cornerRadius
                             color: modelData.id === root.instanceId ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh
@@ -301,10 +257,15 @@ PluginComponent {
                     visible: root.phase !== "idle"
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    text: root.phase === "ringing" ? (root.mode === "alarm" ? "Alarm!" : "Time's up")
-                        : root.mode === "alarm" && root.alarmTime !== "" ? root.alarmTime
-                        : root.mode === "stopwatch" ? root.fmtElapsed(root.stopwatchMs, true)
-                        : root.fmt(root.remMs)
+                    text: {
+                        if (root.phase === "ringing")
+                            return root.mode === "alarm" ? "Alarm!" : "Time's up"
+                        if (root.mode === "alarm" && root.alarmTime !== "")
+                            return root.alarmTime
+                        if (root.mode === "stopwatch")
+                            return T.formatElapsed(root.stopwatchMs, true)
+                        return T.formatCountdown(root.remMs)
+                    }
                     font.pixelSize: Theme.fontSizeXLarge * 2
                     font.weight: Font.Bold
                     color: root.phase === "ringing" ? Theme.error : Theme.surfaceText
@@ -314,13 +275,13 @@ PluginComponent {
                     visible: root.phase === "running" && root.mode === "alarm"
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    text: "In " + root.fmt(root.remMs)
+                    text: "In " + T.formatCountdown(root.remMs)
                     font.pixelSize: Theme.fontSizeSmall
                     color: Theme.surfaceVariantText
                 }
 
                 StyledRect {
-                    visible: (root.phase === "running" || root.phase === "paused") && root.mode !== "stopwatch"
+                    visible: (root.phase === "running" || root.phase === "paused") && root.mode === "timer"
                     width: parent.width
                     height: 6
                     radius: 3
@@ -344,7 +305,7 @@ PluginComponent {
                         anchors.horizontalCenter: parent.horizontalCenter
                         spacing: Theme.spacingS
 
-                        // Countdown Timer controls
+                        // Timer controls
                         TimerButton {
                             visible: root.mode === "timer" && root.phase === "running"
                             icon: "pause"
@@ -361,13 +322,41 @@ PluginComponent {
                             visible: root.mode === "timer" && (root.phase === "running" || root.phase === "paused")
                             icon: "add"
                             text: "1 min"
-                            onClicked: root.send("add", 60)
+                            onClicked: root.send("add", { seconds: 60 })
                         }
                         TimerButton {
                             visible: root.mode === "timer" && root.phase === "ringing"
                             icon: "replay"
-                            text: "Again"
-                            onClicked: root.send("again")
+                            text: "Restart"
+                            onClicked: root.send("restart")
+                        }
+                        TimerButton {
+                            visible: root.mode === "timer" && root.phase !== "idle"
+                            icon: root.phase === "ringing" ? "check" : "close"
+                            text: root.phase === "ringing" ? "Dismiss" : "Cancel"
+                            onClicked: {
+                                root.send(root.phase === "ringing" ? "dismiss" : "cancel")
+                                if (root.phase === "ringing")
+                                    pop.closePopout()
+                            }
+                        }
+
+                        // Alarm controls (no +1 min)
+                        TimerButton {
+                            visible: root.mode === "alarm" && root.phase === "ringing"
+                            icon: "snooze"
+                            text: "Snooze"
+                            onClicked: root.send("snooze")
+                        }
+                        TimerButton {
+                            visible: root.mode === "alarm"
+                            icon: root.phase === "ringing" ? "check" : "close"
+                            text: root.phase === "ringing" ? "Dismiss" : "Cancel"
+                            onClicked: {
+                                root.send(root.phase === "ringing" ? "dismiss" : "cancel")
+                                if (root.phase === "ringing")
+                                    pop.closePopout()
+                            }
                         }
 
                         // Stopwatch controls
@@ -394,20 +383,8 @@ PluginComponent {
                             icon: "close"
                             text: "Reset"
                             onClicked: {
-                                root.send("cancel")
+                                root.send("reset")
                                 pop.closePopout()
-                            }
-                        }
-
-                        // Countdown / Alarm dismiss or cancel
-                        TimerButton {
-                            visible: root.mode !== "stopwatch"
-                            icon: root.phase === "ringing" ? "check" : "close"
-                            text: root.phase === "ringing" ? "Dismiss" : "Cancel"
-                            onClicked: {
-                                root.send("cancel")
-                                if (root.phase === "ringing")
-                                    pop.closePopout()
                             }
                         }
                     }
@@ -427,7 +404,7 @@ PluginComponent {
 
                     ListView {
                         width: parent.width
-                        height: Math.min(100, (root.laps ? root.laps.length : 0) * 24)
+                        height: Math.min(120, (root.laps ? root.laps.length : 0) * 24)
                         clip: true
                         model: (root.laps || []).slice().reverse()
                         delegate: Row {
@@ -436,21 +413,21 @@ PluginComponent {
                             spacing: Theme.spacingS
 
                             StyledText {
-                                width: 50
+                                width: 54
                                 text: "Lap " + modelData.index
                                 font.pixelSize: Theme.fontSizeSmall
                                 color: Theme.surfaceVariantText
                             }
                             StyledText {
-                                width: (parent.width - 50 - Theme.spacingS) / 2
-                                text: "+" + root.fmtElapsed(modelData.lapMs, true)
+                                width: (parent.width - 54 - Theme.spacingS) / 2
+                                text: "+" + T.formatElapsed(modelData.lapMs, true)
                                 font.pixelSize: Theme.fontSizeSmall
                                 color: Theme.surfaceText
                             }
                             StyledText {
-                                width: (parent.width - 50 - Theme.spacingS) / 2
+                                width: (parent.width - 54 - Theme.spacingS) / 2
                                 horizontalAlignment: Text.AlignRight
-                                text: root.fmtElapsed(modelData.totalMs, true)
+                                text: T.formatElapsed(modelData.totalMs, true)
                                 font.pixelSize: Theme.fontSizeSmall
                                 color: Theme.surfaceVariantText
                             }
@@ -480,7 +457,7 @@ PluginComponent {
                         model: [5, 10, 15, 25, 60]
                         TimerButton {
                             text: modelData + " min"
-                            onClicked: root.send("start", modelData * 60)
+                            onClicked: root.send("startTimer", { seconds: modelData * 60 })
                         }
                     }
                 }

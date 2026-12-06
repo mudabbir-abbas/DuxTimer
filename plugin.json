@@ -1,8 +1,8 @@
 {
   "id": "duxTimer",
   "name": "Quick Timer",
-  "description": "Countdown timer, alarm, and stopwatch that only shows in the bar while active and notifies when it finishes",
-  "version": "0.2.0",
+  "description": "Timers, alarms, and a stopwatch with explicit controls, alarm snooze, and bar/launcher integration",
+  "version": "0.3.0",
   "author": "you",
   "icon": "timer",
   "type": "composite",

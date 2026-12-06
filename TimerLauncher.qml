@@ -1,8 +1,9 @@
 import QtQuick
 import qs.Common
 import qs.Services
+import "TimerUtils.js" as T
 
-// Type "quick timer 10", "quick timer 20 sec", "quick alarm 7:30AM", or "quick stopwatch" in the launcher.
+// Launcher adapter: parses input and emits explicit, unambiguous commands.
 QtObject {
     id: root
 
@@ -12,187 +13,125 @@ QtObject {
 
     signal itemsChanged
 
-    function unitMultiplier(tok) {
-        switch ((tok || "").toLowerCase()) {
-        case "h": case "hr": case "hrs": case "hour": case "hours":
-            return 3600
-        case "m": case "min": case "mins": case "minute": case "minutes":
-            return 60
-        case "s": case "sec": case "secs": case "second": case "seconds":
-            return 1
-        default:
-            return 0
-        }
-    }
-
-    function parseAttachedDuration(tok) {
-        const s = tok.toLowerCase()
-        const re = /(\d+(?:\.\d+)?|\.\d+)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)/g
-        let total = 0
-        let matchedLen = 0
-        let m
-        while ((m = re.exec(s)) !== null) {
-            if (m.index !== matchedLen)
-                return 0
-            matchedLen = re.lastIndex
-            const val = parseFloat(m[1])
-            const mult = unitMultiplier(m[2])
-            if (!Number.isFinite(val) || !(val >= 0) || mult === 0)
-                return 0
-            total += val * mult
-            if (!Number.isFinite(total))
-                return 0
-        }
-        return matchedLen === s.length && matchedLen > 0 ? total : 0
-    }
-
-    function parseTimerParts(parts) {
-        let idx = 0
-        let totalSec = 0
-        let hasExplicitUnit = false
-        const numRe = /^(?:\d+(?:\.\d+)?|\.\d+)$/
-
-        while (idx < parts.length) {
-            const tok = parts[idx]
-            if (numRe.test(tok)) {
-                const val = parseFloat(tok)
-                if (!Number.isFinite(val))
-                    break
-                const nextMult = idx + 1 < parts.length ? unitMultiplier(parts[idx + 1]) : 0
-                if (nextMult > 0) {
-                    totalSec += val * nextMult
-                    hasExplicitUnit = true
-                    idx += 2
-                    continue
-                }
-                if (!hasExplicitUnit && idx === 0) {
-                    totalSec += val * 60 // bare number = minutes
-                    idx += 1
-                    break
-                }
-                break
-            }
-            const attached = parseAttachedDuration(tok)
-            if (attached > 0) {
-                totalSec += attached
-                hasExplicitUnit = true
-                idx += 1
-                continue
-            }
-            break
-        }
-
-        let label = parts.slice(idx).join(" ")
-        label = label.replace(/[\"']/g, "").trim()
-        return {
-            seconds: Number.isFinite(totalSec) ? Math.round(totalSec) : 0,
-            label: label
-        }
-    }
-
-    function parseAlarmParts(parts, nowMs) {
-        if (!parts || parts.length === 0)
-            return null
-
-        let raw = parts[0]
-        let consumed = 1
-        if (parts.length > 1 && /^(?:am|pm)$/i.test(parts[1])) {
-            raw += parts[1]
-            consumed = 2
-        }
-
-        const m = raw.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i)
-        if (!m)
-            return null
-
-        const hasColon = m[2] !== undefined
-        const ampm = m[3] ? m[3].toLowerCase() : ""
-        if (!ampm && !hasColon)
-            return null
-
-        let hour = parseInt(m[1], 10)
-        const minute = hasColon ? parseInt(m[2], 10) : 0
-        if (isNaN(hour) || isNaN(minute) || minute < 0 || minute > 59)
-            return null
-
-        let hour24 = hour
-        if (ampm !== "") {
-            if (hour < 1 || hour > 12)
-                return null
-            if (ampm === "am")
-                hour24 = hour === 12 ? 0 : hour
-            else
-                hour24 = hour === 12 ? 12 : hour + 12
-        } else if (hour < 0 || hour > 23) {
-            return null
-        }
-
-        const now = nowMs !== undefined ? new Date(nowMs) : new Date()
-        const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour24, minute, 0, 0)
-        let isTomorrow = false
-        if (target.getTime() <= now.getTime()) {
-            target.setDate(target.getDate() + 1)
-            isTomorrow = true
-        }
-
-        const period = hour24 >= 12 ? "PM" : "AM"
-        const h12 = hour24 % 12 === 0 ? 12 : hour24 % 12
-        const mm = (minute < 10 ? "0" : "") + minute
-        const timeStr = h12 + ":" + mm + " " + period
-        const secondsUntil = Math.max(1, Math.ceil((target.getTime() - now.getTime()) / 1000))
-
-        let label = parts.slice(consumed).join(" ")
-        label = label.replace(/[\"']/g, "").trim()
-        return {
-            targetMs: target.getTime(),
-            timeStr: timeStr,
-            isTomorrow: isTomorrow,
-            secondsUntil: secondsUntil,
-            label: label
-        }
-    }
-
-    function describe(sec) {
-        const h = Math.floor(sec / 3600)
-        const m = Math.floor((sec % 3600) / 60)
-        const s = sec % 60
-        const parts = []
-        if (h) parts.push(h + "h")
-        if (m) parts.push(m + "m")
-        if (s) parts.push(s + "s")
-        return parts.join(" ")
-    }
-
-    function currentState() {
-        try {
-            const t = JSON.parse(PluginService.getGlobalVar("duxTimer", "timer", ""))
-            const all = Array.isArray(t.instances) ? t.instances : (t.phase && t.phase !== "idle" ? [t] : [])
-            const selected = all.find(x => x.id === t.selectedId) || all[all.length - 1] || {}
-            return {
-                mode: selected.mode || "timer",
-                phase: selected.phase || "idle",
-                instanceId: selected.id || "",
-                instances: all
-            }
-        } catch (e) {
-            return { mode: "timer", phase: "idle", instanceId: "", instances: [] }
-        }
+    function snapshot() {
+        const raw = PluginService.getGlobalVar("duxTimer", "timer", "")
+        return T.normalizeSnapshot(raw, Date.now())
     }
 
     function sendCommand(payload) {
-        const cmd = {
-            id: Date.now() + "-" + Math.random(),
-            action: payload.action || "",
-            seconds: payload.seconds || 0,
-            label: payload.label || ""
+        PluginService.setGlobalVar("duxTimer", "cmd", JSON.stringify(T.makeCommand(payload.action, payload)))
+    }
+
+    function actionItem(name, icon, comment, payload, category) {
+        return {
+            name: name,
+            icon: icon,
+            comment: comment || "",
+            action: JSON.stringify(payload),
+            categories: [category || "Timer"]
         }
-        if (payload.targetMs !== undefined)
-            cmd.targetMs = payload.targetMs
-        if (payload.timeStr !== undefined)
-            cmd.timeStr = payload.timeStr
-        if (payload.instanceId !== undefined)
-            cmd.instanceId = payload.instanceId
-        PluginService.setGlobalVar("duxTimer", "cmd", JSON.stringify(cmd))
+    }
+
+    function categoryForMode(mode) {
+        if (mode === "alarm") return "Alarm"
+        if (mode === "stopwatch") return "Stopwatch"
+        return "Timer"
+    }
+
+    function controlItemsForInstance(item, now) {
+        const items = []
+        const mode = item.mode
+        const phase = item.phase
+        const cat = categoryForMode(mode)
+        const label = T.instanceLabel(item)
+        const id = item.id
+
+        if (mode === "timer") {
+            if (phase === "running") {
+                items.push(actionItem("Pause " + label, "material:pause", T.displayTime(item, now), { action: "pause", instanceId: id }, cat))
+                items.push(actionItem("Add 1 minute to " + label, "material:add", T.displayTime(item, now), { action: "add", seconds: 60, instanceId: id }, cat))
+                items.push(actionItem("Cancel " + label, "material:close", "", { action: "cancel", instanceId: id }, cat))
+            } else if (phase === "paused") {
+                items.push(actionItem("Resume " + label, "material:play_arrow", T.displayTime(item, now), { action: "resume", instanceId: id }, cat))
+                items.push(actionItem("Add 1 minute to " + label, "material:add", T.displayTime(item, now), { action: "add", seconds: 60, instanceId: id }, cat))
+                items.push(actionItem("Cancel " + label, "material:close", "", { action: "cancel", instanceId: id }, cat))
+            } else if (phase === "ringing") {
+                items.push(actionItem("Restart " + label, "material:replay", "", { action: "restart", instanceId: id }, cat))
+                items.push(actionItem("Dismiss " + label, "material:check", "", { action: "dismiss", instanceId: id }, cat))
+            }
+        } else if (mode === "alarm") {
+            if (phase === "running") {
+                items.push(actionItem("Cancel " + label, "material:close", "Scheduled for " + (item.alarmTime || T.displayTime(item, now)), { action: "cancel", instanceId: id }, cat))
+            } else if (phase === "paused") {
+                items.push(actionItem("Resume " + label, "material:play_arrow", T.displayTime(item, now), { action: "resume", instanceId: id }, cat))
+                items.push(actionItem("Cancel " + label, "material:close", "", { action: "cancel", instanceId: id }, cat))
+            } else if (phase === "ringing") {
+                items.push(actionItem("Snooze " + label, "material:snooze", "Default snooze", { action: "snooze", instanceId: id }, cat))
+                items.push(actionItem("Dismiss " + label, "material:check", "", { action: "dismiss", instanceId: id }, cat))
+            }
+        } else if (mode === "stopwatch") {
+            if (phase === "running") {
+                items.push(actionItem("Pause " + label, "material:pause", T.displayTime(item, now), { action: "pause", instanceId: id }, cat))
+                items.push(actionItem("Lap " + label, "material:flag", T.displayTime(item, now), { action: "lap", instanceId: id }, cat))
+                items.push(actionItem("Reset " + label, "material:close", "", { action: "reset", instanceId: id }, cat))
+            } else if (phase === "paused") {
+                items.push(actionItem("Resume " + label, "material:play_arrow", T.displayTime(item, now), { action: "resume", instanceId: id }, cat))
+                items.push(actionItem("Reset " + label, "material:close", "", { action: "reset", instanceId: id }, cat))
+            }
+        }
+        return items
+    }
+
+    function disambiguationItems(action, instances, now, opts) {
+        const items = []
+        const filtered = []
+        for (let i = 0; i < instances.length; i++) {
+            if (T.canDo(instances[i], action)) filtered.push(instances[i])
+        }
+        for (let j = 0; j < filtered.length; j++) {
+            const item = filtered[j]
+            const cat = categoryForMode(item.mode)
+            const label = T.instanceLabel(item)
+            let name = T.actionVerb(action) + " " + label
+            let icon = "material:touch_app"
+            let comment = T.displayTime(item, now)
+            if (action === "pause") icon = "material:pause"
+            else if (action === "resume") icon = "material:play_arrow"
+            else if (action === "cancel" || action === "reset") icon = "material:close"
+            else if (action === "dismiss") icon = "material:check"
+            else if (action === "snooze") { icon = "material:snooze"; comment = "Snooze this alarm" }
+            else if (action === "restart") icon = "material:replay"
+            else if (action === "lap") icon = "material:flag"
+            else if (action === "add") { icon = "material:add"; name = "Add 1 minute to " + label; comment = T.displayTime(item, now) }
+
+            const payload = { action: action, instanceId: item.id }
+            if (action === "add") payload.seconds = (opts && opts.seconds) ? opts.seconds : 60
+            if (action === "snooze" && opts && opts.minutes) payload.minutes = opts.minutes
+            items.push(actionItem(name, icon, comment, payload, cat))
+        }
+        return items
+    }
+
+    function parseControlQuery(sub, rest) {
+        const controlActions = {
+            "pause": "pause",
+            "resume": "resume",
+            "cancel": "cancel",
+            "dismiss": "dismiss",
+            "snooze": "snooze",
+            "restart": "restart",
+            "reset": "reset",
+            "lap": "lap"
+        }
+        if (controlActions[sub])
+            return { action: controlActions[sub], rest: rest }
+        if (sub === "add") {
+            // "add 1m" / "add 60" / "add 1 min"
+            const parsed = T.parseTimerParts(rest.length > 0 ? rest : ["1", "min"])
+            const seconds = parsed.seconds > 0 ? parsed.seconds : 60
+            return { action: "add", seconds: seconds, rest: [] }
+        }
+        return null
     }
 
     function getItems(query) {
@@ -201,167 +140,137 @@ QtObject {
         const sub = parts.length > 0 ? parts[0].toLowerCase() : ""
         const rest = parts.slice(1)
         const items = []
-        const st = currentState()
+        const st = snapshot()
+        const now = Date.now()
+        const active = st.instances.filter(x => T.isActive(x))
 
+        // Explicit create flows
         if (sub === "timer" && rest.length > 0) {
-            const parsed = parseTimerParts(rest)
+            const parsed = T.parseTimerParts(rest)
             const secs = parsed.seconds
             if (secs > 0) {
-                items.push({
-                    name: "Start timer " + rest.join(" "),
-                    icon: "material:timer",
-                    comment: parsed.label !== "" ? parsed.label : "Notifies you when it finishes",
-                    action: JSON.stringify({
-                        action: "start",
-                        seconds: secs,
-                        label: parsed.label
-                    }),
-                    categories: ["Timer"]
-                })
+                items.push(actionItem(
+                    "Start timer " + rest.join(" "),
+                    "material:timer",
+                    parsed.label !== "" ? parsed.label : "Notifies you when it finishes",
+                    { action: "startTimer", seconds: secs, label: parsed.label },
+                    "Timer"
+                ))
             }
-        } else if (sub === "alarm" && rest.length > 0) {
-            const alarm = parseAlarmParts(rest)
+            return items
+        }
+
+        if (sub === "alarm" && rest.length > 0) {
+            const alarm = T.parseAlarmParts(rest, now)
             if (alarm) {
-                items.push({
-                    name: "Set alarm " + rest.join(" "),
-                    icon: "material:alarm",
-                    comment: (alarm.label !== "" ? alarm.label + " · " : "") + "In " + describe(alarm.secondsUntil),
-                    action: JSON.stringify({
-                        action: "startAlarm",
-                        targetMs: alarm.targetMs,
-                        timeStr: alarm.timeStr,
-                        label: alarm.label
-                    }),
-                    categories: ["Alarm"]
-                })
+                items.push(actionItem(
+                    "Set alarm " + rest.join(" "),
+                    "material:alarm",
+                    (alarm.label !== "" ? alarm.label + " · " : "") + "Rings in " + T.formatDurationShort(alarm.secondsUntil * 1000) + (alarm.isTomorrow ? " (tomorrow)" : ""),
+                    { action: "startAlarm", targetMs: alarm.targetMs, timeStr: alarm.timeStr, label: alarm.label },
+                    "Alarm"
+                ))
             }
-        } else if (sub === "stopwatch" || sub === "sw") {
+            return items
+        }
+
+        if (sub === "stopwatch" || sub === "sw") {
+            const sws = active.filter(x => x.mode === "stopwatch")
             const subCmd = rest.length > 0 ? rest[0].toLowerCase() : ""
-            const sw = st.instances.slice().reverse().find(x => x.mode === "stopwatch" && (x.phase === "running" || x.phase === "paused"))
-            if (sw && (subCmd === "lap" || subCmd === "pause" || subCmd === "stop" || subCmd === "resume" || subCmd === "start" || subCmd === "reset" || subCmd === "cancel")) {
-                if (subCmd === "lap") {
-                    items.push({
-                        name: "Record lap",
-                        icon: "material:flag",
-                        comment: "",
-                        action: JSON.stringify({ action: "lap", instanceId: sw.id }),
-                        categories: ["Stopwatch"]
-                    })
-                } else if (subCmd === "pause" || subCmd === "stop") {
-                    items.push({
-                        name: "Pause stopwatch",
-                        icon: "material:pause",
-                        comment: "",
-                        action: JSON.stringify({ action: "pause", instanceId: sw.id }),
-                        categories: ["Stopwatch"]
-                    })
-                } else if (subCmd === "resume" || subCmd === "start") {
-                    items.push({
-                        name: "Resume stopwatch",
-                        icon: "material:play_arrow",
-                        comment: "",
-                        action: JSON.stringify({ action: "resume", instanceId: sw.id }),
-                        categories: ["Stopwatch"]
-                    })
-                } else if (subCmd === "reset" || subCmd === "cancel") {
-                    items.push({
-                        name: "Reset stopwatch",
-                        icon: "material:close",
-                        comment: "",
-                        action: JSON.stringify({ action: "cancel", instanceId: sw.id }),
-                        categories: ["Stopwatch"]
-                    })
+            const controlMap = { "pause": "pause", "stop": "pause", "resume": "resume", "start": "resume", "lap": "lap", "reset": "reset", "cancel": "reset" }
+            if (controlMap[subCmd]) {
+                const wanted = controlMap[subCmd]
+                const candidates = sws.filter(x => T.canDo(x, wanted))
+                if (candidates.length === 1) {
+                    return controlItemsForInstance(candidates[0], now).filter(x => JSON.parse(x.action).action === wanted)
                 }
-            } else if (!sw || subCmd === "") {
-                const lbl = rest.join(" ").replace(/[\"']/g, "").trim()
-                items.push({
-                    name: lbl !== "" ? "Start stopwatch: " + lbl : "Start stopwatch",
-                    icon: "material:timer",
-                    comment: lbl !== "" ? lbl : "Track elapsed time",
-                    action: JSON.stringify({
-                        action: "startStopwatch",
-                        label: lbl
-                    }),
-                    categories: ["Stopwatch"]
-                })
+                if (candidates.length > 1) {
+                    return disambiguationItems(wanted, candidates, now)
+                }
+                // fall through to start option if no controllable stopwatch
             }
-        }
-
-        if (st.mode !== "stopwatch" && (st.phase === "running" || st.phase === "paused")) {
-            const currentName = st.mode === "alarm" ? "alarm" : "timer"
-            items.push({
-                name: (st.phase === "running" ? "Pause " : "Resume ") + currentName,
-                icon: "material:" + (st.phase === "running" ? "pause" : "play_arrow"),
-                comment: "",
-                action: JSON.stringify({ action: "toggle", instanceId: st.instanceId }),
-                categories: ["Timer"]
-            })
-            items.push({
-                name: "Add 1 minute",
-                icon: "material:add",
-                comment: "",
-                action: JSON.stringify({ action: "add", seconds: 60, instanceId: st.instanceId }),
-                categories: ["Timer"]
-            })
-        } else if (st.mode === "stopwatch" && (st.phase === "running" || st.phase === "paused")) {
-            items.push({
-                name: st.phase === "running" ? "Pause stopwatch" : "Resume stopwatch",
-                icon: "material:" + (st.phase === "running" ? "pause" : "play_arrow"),
-                comment: "",
-                action: JSON.stringify({ action: "toggle", instanceId: st.instanceId }),
-                categories: ["Stopwatch"]
-            })
-            if (st.phase === "running") {
-                items.push({
-                    name: "Record lap",
-                    icon: "material:flag",
-                    comment: "",
-                    action: JSON.stringify({ action: "lap", instanceId: st.instanceId }),
-                    categories: ["Stopwatch"]
-                })
+            if (subCmd === "" || !controlMap[subCmd]) {
+                const lbl = T.cleanLabel(rest.join(" "))
+                items.push(actionItem(
+                    lbl !== "" ? "Start stopwatch: " + lbl : "Start stopwatch",
+                    "material:timer",
+                    lbl !== "" ? lbl : "Track elapsed time",
+                    { action: "startStopwatch", label: lbl },
+                    "Stopwatch"
+                ))
             }
+            return items
         }
 
-        for (let i = 0; i < st.instances.length; i++) {
-            const instance = st.instances[i]
-            const targetName = instance.mode === "alarm" ? "alarm" : (instance.mode === "stopwatch" ? "stopwatch" : "timer")
-            const actionVerb = instance.phase === "ringing" ? "Dismiss " : (instance.mode === "stopwatch" ? "Reset " : "Cancel ")
-            items.push({
-                name: actionVerb + targetName,
-                icon: "material:close",
-                comment: "",
-                action: JSON.stringify({ action: "cancel", instanceId: instance.id }),
-                categories: [instance.mode === "alarm" ? "Alarm" : (instance.mode === "stopwatch" ? "Stopwatch" : "Timer")]
-            })
-        }
-
-        if ((q === "" || (sub === "timer" && rest.length === 0)) && st.instances.length === 0) {
-            items.push({
-                name: "Start stopwatch",
-                icon: "material:timer",
-                comment: "Track elapsed time",
-                action: JSON.stringify({ action: "startStopwatch", label: "" }),
-                categories: ["Stopwatch"]
-            })
-            const presets = [5, 10, 15, 25, 60]
-            for (let i = 0; i < presets.length; i++) {
+        // Generic control intents: show safe disambiguation/suggestions
+        const control = parseControlQuery(sub, rest)
+        if (control) {
+            const candidates = active.filter(x => T.canDo(x, control.action))
+            if (candidates.length === 0) {
                 items.push({
-                    name: presets[i] + " minute timer",
-                    icon: "material:timer",
-                    comment: "",
-                    action: JSON.stringify({ action: "start", seconds: presets[i] * 60, label: "" }),
+                    name: "No active instance can " + control.action,
+                    icon: "material:info",
+                    comment: active.length > 0 ? "Pick a specific instance from the list below" : "Start a timer, alarm, or stopwatch first",
+                    action: "noop",
                     categories: ["Timer"]
                 })
+                for (let i = 0; i < active.length; i++) {
+                    const per = controlItemsForInstance(active[i], now)
+                    for (let p = 0; p < per.length; p++) items.push(per[p])
+                }
+                return items
+            }
+            return disambiguationItems(control.action, candidates, now, { seconds: control.seconds })
+        }
+
+        // Contextual suggestions for active instances (explicit, per-instance)
+        if (q === "" || sub === "timer") {
+            for (let i = 0; i < active.length; i++) {
+                const per = controlItemsForInstance(active[i], now)
+                for (let p = 0; p < per.length; p++) items.push(per[p])
             }
         }
+
+        // Quick start suggestions
+        if ((q === "" || (sub === "timer" && rest.length === 0)) && active.length === 0) {
+            items.push(actionItem(
+                "Start stopwatch",
+                "material:timer",
+                "Track elapsed time",
+                { action: "startStopwatch", label: "" },
+                "Stopwatch"
+            ))
+            const presets = [5, 10, 15, 25, 60]
+            for (let k = 0; k < presets.length; k++) {
+                items.push(actionItem(
+                    presets[k] + " minute timer",
+                    "material:timer",
+                    "",
+                    { action: "startTimer", seconds: presets[k] * 60, label: "" },
+                    "Timer"
+                ))
+            }
+        } else if (q === "" && active.length > 0) {
+            // still offer quick creates below controls
+            items.push(actionItem("Start stopwatch", "material:timer", "Track elapsed time", { action: "startStopwatch", label: "" }, "Stopwatch"))
+            const presets2 = [5, 10, 15, 25]
+            for (let m = 0; m < presets2.length; m++) {
+                items.push(actionItem(presets2[m] + " minute timer", "material:timer", "", { action: "startTimer", seconds: presets2[m] * 60, label: "" }, "Timer"))
+            }
+        }
+
         return items
     }
 
     function executeItem(item) {
         if (!item || !item.action)
             return
+        if (item.action === "noop")
+            return
         try {
             sendCommand(JSON.parse(item.action))
-        } catch (e) {}
+        } catch (e) {
+            console.warn("DuxTimer: failed to execute launcher item", e)
+        }
     }
 }
