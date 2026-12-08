@@ -4,12 +4,12 @@ import Quickshell.Io
 import qs.Common
 import qs.Services
 import qs.Modules.Plugins
-import "TimerUtils.js" as T
+import "QuickClockUtils.js" as T
 
 // Owns all timer/alarm/stopwatch state. Single source of truth.
 PluginComponent {
     id: root
-    readonly property string pid: "duxTimer"
+    readonly property string pid: "quickclock"
     property var instances: []
     property string selectedId: ""
     property string lastCmdId: ""
@@ -147,7 +147,7 @@ PluginComponent {
         const msg = isAlarm
             ? (item.label ? item.label + (item.alarmTime ? " (" + item.alarmTime + ")" : "") : (item.alarmTime ? "Alarm for " + item.alarmTime : "Your alarm is ringing"))
             : (item.label || "Your timer is up")
-        Quickshell.execDetached(["notify-send", "-a", "Quick Timer", "-u", "critical", "-i", "alarm-clock", title, msg])
+        Quickshell.execDetached(["notify-send", "-a", "QuickClock", "-u", "critical", "-i", "alarm-clock", title, msg])
         ToastService.showInfo(title, msg)
         if (playSound)
             Quickshell.execDetached(["sh", "-c", "paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || canberra-gtk-play -i alarm-clock-elapsed 2>/dev/null"])
@@ -371,13 +371,13 @@ PluginComponent {
     function usageText() {
         return [
             "Usage:",
-            "  quicktimer status",
-            "  quicktimer list",
-            "  quicktimer start-timer <seconds> [label]",
-            "  quicktimer start-alarm <HH:MM|H:MMAM|7AM> [label]",
-            "  quicktimer start-stopwatch [label]",
-            "  quicktimer pause|resume|toggle|cancel|dismiss|restart|reset|lap|snooze <instanceId>",
-            "  quicktimer add <seconds> <instanceId>",
+            "  quickclock status",
+            "  quickclock list",
+            "  quickclock start-timer <seconds> [label]",
+            "  quickclock start-alarm <HH:MM|H:MMAM|7AM> [label]",
+            "  quickclock start-stopwatch [label]",
+            "  quickclock pause|resume|toggle|cancel|dismiss|restart|reset|lap|snooze <instanceId>",
+            "  quickclock add <seconds> <instanceId>",
             "No instanceId: action succeeds only when unambiguous; otherwise this returns active IDs."
         ].join("\n")
     }
@@ -394,7 +394,7 @@ PluginComponent {
     }
 
     IpcHandler {
-        target: "quicktimer"
+        target: "quickclock"
 
         function status(): string { return root.snapshot() }
 

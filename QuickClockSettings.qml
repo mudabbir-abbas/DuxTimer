@@ -5,11 +5,11 @@ import qs.Modules.Plugins
 
 PluginSettings {
     id: root
-    pluginId: "duxTimer"
+    pluginId: "quickclock"
 
     StyledText {
         width: parent.width
-        text: "Quick Timer"
+        text: "QuickClock"
         font.pixelSize: Theme.fontSizeLarge
         font.weight: Font.Bold
         color: Theme.surfaceText
@@ -17,7 +17,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "Start timers, alarms, or a stopwatch from the launcher (e.g. \"quick timer 10 tea\", \"quick alarm 7:30AM\", \"quick stopwatch\"). Control active items with explicit targets from the launcher suggestions or via IPC (dms ipc call quicktimer list). Alarms support snooze (not +1 minute)."
+        text: "Start timers, alarms, or a stopwatch from the launcher (e.g. \"qc timer 10 tea\", \"qc alarm 7:30AM\", \"qc stopwatch\"). Control active items with explicit targets from launcher suggestions or via IPC (dms ipc call quickclock list). Alarms support snooze (not +1 minute)."
         font.pixelSize: Theme.fontSizeSmall
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap

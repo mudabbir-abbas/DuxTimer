@@ -3,12 +3,12 @@ import qs.Common
 import qs.Services
 import qs.Widgets
 import qs.Modules.Plugins
-import "TimerUtils.js" as T
+import "QuickClockUtils.js" as T
 
 PluginComponent {
     id: root
 
-    layerNamespacePlugin: "duxTimer"
+    layerNamespacePlugin: "quickclock"
     popoutWidth: 340
     popoutHeight: Math.min(640, 280 + Math.ceil(root.instances.length / 2) * 44
                            + (root.mode === "stopwatch" && root.laps && root.laps.length > 0 ? 120 : 0))
@@ -56,7 +56,7 @@ PluginComponent {
 
     function send(action, opts) {
         const payload = Object.assign({ action: action, instanceId: root.instanceId }, opts || {})
-        PluginService.setGlobalVar("duxTimer", "cmd", JSON.stringify(T.makeCommand(action, payload)))
+        PluginService.setGlobalVar("quickclock", "cmd", JSON.stringify(T.makeCommand(action, payload)))
     }
 
     function selectInstance(id) {
@@ -82,7 +82,7 @@ PluginComponent {
 
     function sync() {
         nowMs = Date.now()
-        const raw = PluginService.getGlobalVar("duxTimer", "timer", "")
+        const raw = PluginService.getGlobalVar("quickclock", "timer", "")
         if (raw === lastRaw)
             return
         lastRaw = raw
@@ -454,12 +454,21 @@ PluginComponent {
                     }
 
                     Repeater {
-                        model: [5, 10, 15, 25, 60]
+                        model: [5, 10, 15, 25]
                         TimerButton {
                             text: modelData + " min"
                             onClicked: root.send("startTimer", { seconds: modelData * 60 })
                         }
                     }
+                }
+
+                StyledText {
+                    visible: root.phase === "idle"
+                    width: parent.width
+                    text: "Set an alarm from the launcher, e.g. \"qc alarm 7:30AM\"."
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
+                    wrapMode: Text.WordWrap
                 }
             }
         }

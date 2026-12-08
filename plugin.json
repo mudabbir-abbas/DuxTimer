@@ -1,19 +1,19 @@
 {
-  "id": "duxTimer",
-  "name": "Quick Timer",
-  "description": "Timers, alarms, and a stopwatch with explicit controls, alarm snooze, and bar/launcher integration",
+  "id": "quickclock",
+  "name": "QuickClock",
+  "description": "Timers, alarms, and a stopwatch with explicit controls, snooze, and bar/launcher integration",
   "version": "0.3.0",
   "author": "you",
   "icon": "timer",
   "type": "composite",
   "capabilities": ["daemon", "dankbar-widget", "launcher"],
   "components": {
-    "daemon": "./TimerDaemon.qml",
-    "widget": "./TimerWidget.qml",
-    "launcher": "./TimerLauncher.qml"
+    "daemon": "./QuickClockDaemon.qml",
+    "widget": "./QuickClockWidget.qml",
+    "launcher": "./QuickClockLauncher.qml"
   },
-  "trigger": "quick",
-  "settings": "./TimerSettings.qml",
+  "trigger": "qc",
+  "settings": "./QuickClockSettings.qml",
   "permissions": ["settings_read", "settings_write", "process"],
   "requires_dms": ">=1.5.0"
 }

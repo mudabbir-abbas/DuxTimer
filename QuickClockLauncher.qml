@@ -1,25 +1,25 @@
 import QtQuick
 import qs.Common
 import qs.Services
-import "TimerUtils.js" as T
+import "QuickClockUtils.js" as T
 
 // Launcher adapter: parses input and emits explicit, unambiguous commands.
 QtObject {
     id: root
 
     property var pluginService: null
-    property string pluginId: "duxTimer"
-    property string trigger: "quick"
+    property string pluginId: "quickclock"
+    property string trigger: "qc"
 
     signal itemsChanged
 
     function snapshot() {
-        const raw = PluginService.getGlobalVar("duxTimer", "timer", "")
+        const raw = PluginService.getGlobalVar("quickclock", "timer", "")
         return T.normalizeSnapshot(raw, Date.now())
     }
 
     function sendCommand(payload) {
-        PluginService.setGlobalVar("duxTimer", "cmd", JSON.stringify(T.makeCommand(payload.action, payload)))
+        PluginService.setGlobalVar("quickclock", "cmd", JSON.stringify(T.makeCommand(payload.action, payload)))
     }
 
     function actionItem(name, icon, comment, payload, category) {
@@ -28,7 +28,7 @@ QtObject {
             icon: icon,
             comment: comment || "",
             action: JSON.stringify(payload),
-            categories: [category || "Timer"]
+            categories: [category || "QuickClock"]
         }
     }
 
@@ -160,16 +160,26 @@ QtObject {
             return items
         }
 
-        if (sub === "alarm" && rest.length > 0) {
-            const alarm = T.parseAlarmParts(rest, now)
-            if (alarm) {
-                items.push(actionItem(
-                    "Set alarm " + rest.join(" "),
-                    "material:alarm",
-                    (alarm.label !== "" ? alarm.label + " · " : "") + "Rings in " + T.formatDurationShort(alarm.secondsUntil * 1000) + (alarm.isTomorrow ? " (tomorrow)" : ""),
-                    { action: "startAlarm", targetMs: alarm.targetMs, timeStr: alarm.timeStr, label: alarm.label },
-                    "Alarm"
-                ))
+        if (sub === "alarm") {
+            if (rest.length > 0) {
+                const alarm = T.parseAlarmParts(rest, now)
+                if (alarm) {
+                    items.push(actionItem(
+                        "Set alarm " + rest.join(" "),
+                        "material:alarm",
+                        (alarm.label !== "" ? alarm.label + " · " : "") + "Rings in " + T.formatDurationShort(alarm.secondsUntil * 1000) + (alarm.isTomorrow ? " (tomorrow)" : ""),
+                        { action: "startAlarm", targetMs: alarm.targetMs, timeStr: alarm.timeStr, label: alarm.label },
+                        "Alarm"
+                    ))
+                }
+            } else {
+                items.push({
+                    name: "Set an alarm",
+                    icon: "material:alarm",
+                    comment: "Example: qc alarm 7:30AM wake up",
+                    action: "noop",
+                    categories: ["Alarm"]
+                })
             }
             return items
         }
@@ -212,7 +222,7 @@ QtObject {
                     icon: "material:info",
                     comment: active.length > 0 ? "Pick a specific instance from the list below" : "Start a timer, alarm, or stopwatch first",
                     action: "noop",
-                    categories: ["Timer"]
+                    categories: ["QuickClock"]
                 })
                 for (let i = 0; i < active.length; i++) {
                     const per = controlItemsForInstance(active[i], now)
@@ -240,7 +250,7 @@ QtObject {
                 { action: "startStopwatch", label: "" },
                 "Stopwatch"
             ))
-            const presets = [5, 10, 15, 25, 60]
+            const presets = [5, 10, 25]
             for (let k = 0; k < presets.length; k++) {
                 items.push(actionItem(
                     presets[k] + " minute timer",
@@ -250,13 +260,27 @@ QtObject {
                     "Timer"
                 ))
             }
+            items.push({
+                name: "Set an alarm",
+                icon: "material:alarm",
+                comment: "Example: qc alarm 7:30AM",
+                action: "noop",
+                categories: ["Alarm"]
+            })
         } else if (q === "" && active.length > 0) {
             // still offer quick creates below controls
             items.push(actionItem("Start stopwatch", "material:timer", "Track elapsed time", { action: "startStopwatch", label: "" }, "Stopwatch"))
-            const presets2 = [5, 10, 15, 25]
+            const presets2 = [5, 10, 25]
             for (let m = 0; m < presets2.length; m++) {
                 items.push(actionItem(presets2[m] + " minute timer", "material:timer", "", { action: "startTimer", seconds: presets2[m] * 60, label: "" }, "Timer"))
             }
+            items.push({
+                name: "Set an alarm",
+                icon: "material:alarm",
+                comment: "Example: qc alarm 7:30AM",
+                action: "noop",
+                categories: ["Alarm"]
+            })
         }
 
         return items
@@ -270,7 +294,7 @@ QtObject {
         try {
             sendCommand(JSON.parse(item.action))
         } catch (e) {
-            console.warn("DuxTimer: failed to execute launcher item", e)
+            console.warn("QuickClock: failed to execute launcher item", e)
         }
     }
 }
